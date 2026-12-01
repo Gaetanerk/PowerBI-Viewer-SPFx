@@ -219,8 +219,10 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
   const [reloadKey, setReloadKey] = React.useState(0);
   const [selectedId, setSelectedId] = React.useState<string | undefined>(undefined);
   const [keyword, setKeyword] = React.useState('');
-  const [collapsedNav, setCollapsedNav] = React.useState<Set<string>>(() => new Set());
-  const [collapsedHome, setCollapsedHome] = React.useState<Set<string>>(() => new Set());
+  // Thématiques du menu latéral : repliées par défaut, dépliées au clic.
+  const [expandedNav, setExpandedNav] = React.useState<Set<string>>(() => new Set());
+  // Thématiques de la page d'accueil : repliées par défaut aussi (une recherche par mot clé les déplie toutes).
+  const [expandedHome, setExpandedHome] = React.useState<Set<string>>(() => new Set());
   const [narrow, setNarrow] = React.useState(false);
   const narrowRef = React.useRef(false);
   const [menuOpen, setMenuOpen] = React.useState(true);
@@ -278,6 +280,14 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
   const visibleGroups = React.useMemo(() => filterGroups(groups, keyword), [groups, keyword]);
   const hasCategories = groups.some(group => group.key);
   const selected = reports.find(report => report.reportId === selectedId);
+  const selectedGroupKey = selected ? selected.category || '' : undefined;
+
+  // Rapport ouvert (lien direct, page d'accueil) : sa thématique est dépliée pour qu'il reste visible dans le menu.
+  React.useEffect(() => {
+    if (selectedGroupKey !== undefined) {
+      setExpandedNav(previous => (previous.has(selectedGroupKey) ? previous : new Set(previous).add(selectedGroupKey)));
+    }
+  }, [selectedId, selectedGroupKey]);
 
   const select = (reportId: string | undefined): void => {
     setSelectedId(reportId);
@@ -324,7 +334,7 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
         {strings.portal.home}
       </button>
       {groups.map(group => {
-        const expanded = !collapsedNav.has(group.key);
+        const expanded = expandedNav.has(group.key);
         const items = group.reports.map(report => (
           <button
             key={report.reportId}
@@ -346,7 +356,7 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
               type="button"
               className={`${styles.navItem} ${styles.navCategory}`}
               aria-expanded={expanded}
-              onClick={() => toggle(setCollapsedNav, group.key)}
+              onClick={() => toggle(setExpandedNav, group.key)}
             >
               <Icon iconName={expanded ? 'ChevronDown' : 'ChevronRight'} className={styles.chevron} />
               <span className={styles.ellipsis}>{group.name}</span>
@@ -378,12 +388,12 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
       {visibleGroups.length === 0 && <p className={styles.emptyText}>{strings.portal.noMatch}</p>}
       {visibleGroups.map(group => {
         // Pendant une recherche, les thématiques repliées sont dépliées pour montrer les résultats.
-        const expanded = !!keyword.trim() || !collapsedHome.has(group.key);
+        const expanded = !!keyword.trim() || expandedHome.has(group.key);
         return (
           <section key={group.key} className={styles.group}>
             {hasCategories && (
               <h3 className={styles.groupTitle}>
-                <button type="button" className={styles.groupButton} aria-expanded={expanded} onClick={() => toggle(setCollapsedHome, group.key)}>
+                <button type="button" className={styles.groupButton} aria-expanded={expanded} onClick={() => toggle(setExpandedHome, group.key)}>
                   <Icon iconName={expanded ? 'ChevronDown' : 'ChevronRight'} className={styles.chevron} />
                   {group.name}
                 </button>

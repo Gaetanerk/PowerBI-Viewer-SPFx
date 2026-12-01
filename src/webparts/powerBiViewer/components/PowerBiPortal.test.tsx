@@ -197,6 +197,15 @@ describe('PowerBiPortal', () => {
     expect(host.querySelector('nav')?.textContent).toContain('Qualité de gestion');
     expect(host.querySelectorAll('h3')).toHaveLength(3);
     expect(mockEmbedded).toHaveLength(0);
+    // Thématiques de l'accueil repliées par défaut, dépliées au clic.
+    expect(host.querySelectorAll('ul button')).toHaveLength(0);
+    act(() => {
+      (host.querySelector('h3 button') as HTMLButtonElement).click();
+    });
+    expect(Array.from(host.querySelectorAll('ul button')).map(element => element.textContent)).toEqual([
+      'Qualité des outils SI',
+      'Indicateurs téléphoniques'
+    ]);
   });
 
   it('affiche le logo et le nom de l\'application dans l\'en-tête', async () => {
@@ -231,8 +240,14 @@ describe('PowerBiPortal', () => {
   it('ouvre un rapport au clic, le mémorise dans l\'URL et revient à l\'accueil', async () => {
     render(service(REPORTS));
     await flush();
-    // Le rapport figure dans le menu et dans la liste : le clic dans le menu suffit.
-    const navButton = Array.from(host.querySelectorAll('nav button')).find(element => element.textContent === 'Suivi des Affiliations');
+    // Thématiques du menu repliées par défaut : le rapport n'apparaît qu'après avoir déplié la sienne.
+    const navButtonByText = (text: string): HTMLButtonElement | undefined =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('nav button')).find(element => element.textContent === text);
+    expect(navButtonByText('Suivi des Affiliations')).toBeUndefined();
+    act(() => {
+      (navButtonByText('Affiliation') as HTMLButtonElement).click();
+    });
+    const navButton = navButtonByText('Suivi des Affiliations');
     act(() => {
       (navButton as HTMLButtonElement).click();
     });
@@ -253,6 +268,10 @@ describe('PowerBiPortal', () => {
     await flush();
     await flush();
     expect(mockEmbedded.map(config => config.id)).toEqual(['embed-r3']);
+    // Seule la thématique du rapport ouvert est dépliée dans le menu.
+    const navTexts = Array.from(host.querySelectorAll('nav button')).map(element => element.textContent);
+    expect(navTexts).toContain('Qualité des outils SI');
+    expect(navTexts).not.toContain('Suivi des Affiliations');
   });
 
   it('ignore un rapport de l\'URL qui n\'est pas dans la liste', async () => {

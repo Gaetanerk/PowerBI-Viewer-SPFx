@@ -63,11 +63,15 @@ $sidebar-width: 280px;
   height: 20px;
 }
 
+// Hauteur fixe, largeur proportionnelle : le nom de l'application suit le logo quelle que soit sa forme.
+// Largeur plafonnée pour qu'un logo très allongé ne prenne pas toute la barre sur les petits écrans.
 .logo {
   flex-shrink: 0;
-  width: 40px;
+  width: auto;
   height: 40px;
+  max-width: min(240px, 40%);
   object-fit: contain;
+  object-position: left center;
   border-radius: 6px;
 }
 

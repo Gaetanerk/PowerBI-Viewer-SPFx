@@ -14,6 +14,7 @@ import type { IFilePickerResult } from '@pnp/spfx-property-controls/lib/Property
 import { FilePickerTabType } from '@pnp/spfx-property-controls/lib/propertyFields/filePicker/filePickerControls/FilePicker.types';
 
 import strings from './loc/strings';
+import propertyPaneStyles from './PropertyPane.module.scss';
 import PowerBiPortal, { DEFAULT_COLORS, IPortalColors, IPowerBiPortalProps, normalizeCssColor, normalizeImageUrl } from './components/PowerBiPortal';
 import { resizeImageToDataUrl } from './components/logoImage';
 import { IPowerBiService } from './models/IPowerBiModels';
@@ -245,11 +246,14 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
       })
     ];
     if (this._filePicker) {
+      const hasLogo = !!normalizeImageUrl(this.properties.logoUrl);
       headerFields.push(this._filePicker.PropertyFieldFilePicker('logoPicker', {
         key: 'logoPicker',
         context: this.context,
-        label: strings.propertyPane.logoLabel,
-        buttonLabel: this.properties.logoUrl ? strings.propertyPane.logoChangeButton : strings.propertyPane.logoChooseButton,
+        // Un seul logo : une fois choisi, seuls l'aperçu et la corbeille restent ; le bouton revient après suppression.
+        label: hasLogo ? undefined : strings.propertyPane.logoLabel,
+        buttonLabel: strings.propertyPane.logoChooseButton,
+        buttonClassName: hasLogo ? propertyPaneStyles.hiddenButton : undefined,
         accepts: LOGO_EXTENSIONS,
         filePickerResult: this._getLogoPickerResult() as IFilePickerResult,
         onSave: result => this._onLogoSelected(result),

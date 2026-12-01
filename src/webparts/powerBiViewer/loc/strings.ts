@@ -25,7 +25,6 @@ const strings = {
     appNamePlaceholder: 'ex. Reporting MinJu',
     logoLabel: 'Logo',
     logoChooseButton: 'Choisir un logo',
-    logoChangeButton: 'Changer de logo',
     logoDescription: 'Image d\'une bibliothèque du site, ou fichier de votre poste (PNG, JPG, GIF, WebP ou SVG), affichée à gauche du nom.',
     logoError: 'Le logo n\'a pas pu être chargé. Choisissez une image PNG, JPG, GIF, WebP ou SVG de moins de 10 Mo.',
     bannerGroup: 'Bandeau d\'accueil',
