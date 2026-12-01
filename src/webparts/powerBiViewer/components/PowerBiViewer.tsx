@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { MessageBarButton } from '@fluentui/react/lib/Button';
 import { MessageBar, MessageBarType } from '@fluentui/react/lib/MessageBar';
 import { Spinner, SpinnerSize } from '@fluentui/react/lib/Spinner';
 import { factories, models, service as pbi, IReportEmbedConfiguration, Page, Report } from 'powerbi-client';
@@ -7,12 +8,15 @@ import strings from '../loc/strings';
 import { IEmbedConfig, IPowerBiService, PowerBiServiceError } from '../models/IPowerBiModels';
 
 export interface IPowerBiViewerProps {
-  /** undefined tant que l'URL du service n'est pas configurée. */
+  /** undefined tant que la connexion à l'API n'est pas configurée. */
   service: IPowerBiService | undefined;
+  /** Vide tant que le rapport n'est pas renseigné : rien n'est chargé. */
   reportId: string;
   /** Hauteur fixe en pixels ; undefined = hauteur automatique. */
   fixedHeight?: number;
   isEditMode: boolean;
+  /** Ouvre le panneau de propriétés de la WebPart (bouton « Configurer » en mode édition). */
+  onConfigure?: () => void;
   /** Renseignée uniquement en mode simulation (builds de développement) : affichée dans un bandeau. */
   simulationUrl?: string;
 }
@@ -25,6 +29,9 @@ const RETRY_BASE_DELAY_MS: number = 15 * 1000;
 const MAX_TIMER_DELAY_MS: number = 0x7fffffff;
 const DEFAULT_PAGE_RATIO: number = 9 / 16;
 const MIN_HEIGHT: number = 300;
+/** Interface Power BI autour de la page : largeur du volet Filtres replié et hauteur de la barre des onglets de pages. */
+const FILTER_PANE_WIDTH: number = 32;
+const PAGE_NAVIGATION_HEIGHT: number = 36;
 
 // Instance dédiée du SDK (plutôt que window.powerbi) : c'est elle qui crée et pilote l'iframe du rapport.
 const powerBiService: pbi.Service = new pbi.Service(factories.hpmFactory, factories.wpmpFactory, factories.routerFactory);
@@ -54,7 +61,7 @@ function getVisibleHeight(element: HTMLElement): number {
   return window.innerHeight;
 }
 
-const PowerBiViewer: React.FC<IPowerBiViewerProps> = ({ service, reportId, fixedHeight, isEditMode, simulationUrl }) => {
+const PowerBiViewer: React.FC<IPowerBiViewerProps> = ({ service, reportId, fixedHeight, isEditMode, onConfigure, simulationUrl }) => {
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const reportRef = React.useRef<Report | undefined>(undefined);
@@ -86,16 +93,16 @@ const PowerBiViewer: React.FC<IPowerBiViewerProps> = ({ service, reportId, fixed
 
   /*
    * Dimensionnement :
-   * - hauteur automatique : hauteur idéale = largeur × proportions de la page du rapport,
-   *   plafonnée à la hauteur visible de l'écran ;
-   * - FitToWidth lorsque la page tient dans la hauteur disponible (aucun défilement),
-   *   FitToPage lorsqu'elle la dépasse légèrement (page entière visible, pas de double défilement),
-   *   FitToWidth à nouveau pour les pages très hautes, qui deviendraient illisibles une fois réduites.
+   * - hauteur automatique : hauteur idéale = page du rapport à la largeur disponible (largeur moins le volet
+   *   Filtres replié) + barre des onglets de pages, plafonnée à la hauteur visible de l'écran ;
+   * - FitToPage dans le cas général : la page entière est toujours visible, sans défilement interne, même si
+   *   Power BI ajoute un élément non prévu (bandeau de version d'évaluation, volet plus large) ;
+   * - FitToWidth pour les pages très hautes, qui deviendraient illisibles une fois réduites (défilement voulu).
    */
-  const idealHeight = box.width * pageRatio;
+  const idealHeight = Math.max(box.width - FILTER_PANE_WIDTH, 0) * pageRatio + PAGE_NAVIGATION_HEIGHT;
   const maxHeight = fixedHeight ?? Math.max(box.visibleHeight, MIN_HEIGHT);
   const frameHeight = fixedHeight ?? Math.round(Math.min(Math.max(idealHeight, MIN_HEIGHT), maxHeight));
-  const displayOption = idealHeight <= maxHeight || idealHeight > 2 * maxHeight
+  const displayOption = idealHeight > 2 * maxHeight
     ? models.DisplayOption.FitToWidth
     : models.DisplayOption.FitToPage;
   const displayOptionRef = React.useRef(displayOption);
@@ -328,7 +335,12 @@ const PowerBiViewer: React.FC<IPowerBiViewerProps> = ({ service, reportId, fixed
       )}
 
       {!isConfigured && (
-        <MessageBar messageBarType={MessageBarType.info}>
+        <MessageBar
+          messageBarType={MessageBarType.info}
+          actions={isEditMode && onConfigure
+            ? <MessageBarButton onClick={onConfigure}>{strings.viewer.configureButton}</MessageBarButton>
+            : undefined}
+        >
           {isEditMode ? strings.viewer.notConfiguredEdit : strings.viewer.notConfiguredRead}
         </MessageBar>
       )}

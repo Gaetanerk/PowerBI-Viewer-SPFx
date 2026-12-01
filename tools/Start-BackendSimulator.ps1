@@ -3,18 +3,26 @@
     Simulateur local de l'API d'intégration Power BI (développement et recette uniquement).
 
 .DESCRIPTION
-    Reproduit le contrat décrit dans docs/INTEGRATION_API.md, comme le fera l'Azure Function de production :
+    Reproduit le contrat confirmé par l'équipe backend (Azure Function basée sur le tutoriel Microsoft
+    « Embed for your customers », App Owns Data) :
 
-      GET  /api/reports  catalogue des rapports autorisés (rapports de l'espace de travail de test)
-      POST /api/embed    { reportId } -> { reportId, embedUrl, embedToken, expiration }
+      GET /api/getEmbedToken?reportId=<GUID>
+          -> { reportId, reportName, embedUrl, embedToken, expiration }
+      GET /api/reports                      (mode portail de la WebPart)
+          -> { reports: [ { reportId, reportName, category, order } ] }
+
+
+    Mode portail : /api/reports renvoie 14 rapports FICTIFS répartis en 3 thématiques (maquette du portail client).
+    Chacun affiche, sous son nom fictif, l'un des vrais rapports de l'espace de travail de test.
 
     - un vrai Embed Token en lecture seule est généré auprès de Power BI à CHAQUE appel (chargement et
       renouvellement), avec votre compte au lieu d'un principal de service ;
     - l'en-tête Authorization: Bearer est exigé (401 sinon) ; le jeton n'est pas validé, faute de jeton
       Entra ID en local ;
-    - le reportId reçu est contrôlé côté serveur : seuls les rapports de l'espace de travail sont autorisés (404 sinon) ;
+    - le paramètre reportId est obligatoire (400 sinon) et contrôlé côté serveur : seuls les rapports de
+      l'espace de travail sont autorisés (404 sinon) ;
     - CORS pour les origines https://*.sharepoint.com et https://localhost, requête préliminaire OPTIONS sans authentification ;
-    - erreurs au format { error: { code, message, correlationId } } ;
+    - erreurs au format de l'exemple Microsoft { status, error } ;
     - journal des appels dans la console, sans aucun jeton.
 
     Au premier lancement, l'espace de travail « Visionneuse Power BI - Tests » est créé et le rapport
@@ -30,7 +38,7 @@
     Durée de vie des Embed Tokens générés. 10 permet d'observer un renouvellement au bout d'environ 5 minutes.
 
 .PARAMETER SimulateErrors
-    Ajoute au catalogue des rapports de test renvoyant 403, 404, 503 ou retirant l'accès au premier renouvellement.
+    Ajoute des ID de rapports de test renvoyant 403, 404, 503 ou retirant l'accès au premier renouvellement.
 
 .PARAMETER PbixPath
     Publie (ou remplace, sous le même identifiant) ce fichier .pbix dans l'espace de travail de test avant de démarrer.
@@ -64,6 +72,24 @@ $TestReports = [ordered]@{
     'test-perte-droits'  = '[Test] Droits retirés au renouvellement (403)'
 }
 $CallCounts = @{}
+
+# Catalogue fictif du mode portail : ID fixes (liens ?rapport=… stables d'un lancement à l'autre).
+$PortalReports = @(
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000001'; name = 'Indicateurs de Gestion Santé Prévoyance'; category = 'Qualité de gestion' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000002'; name = 'Indicateurs téléphoniques'; category = 'Qualité de gestion' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000003'; name = 'Qualité des outils SI'; category = 'Qualité de gestion' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000004'; name = 'Suivi des Affiliations'; category = 'Affiliation' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000005'; name = 'Suivi des Permanences'; category = 'Affiliation' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000006'; name = 'Suivi géographique'; category = 'Affiliation' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000007'; name = 'Analyse démographique et tarifaire'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000008'; name = 'Suivi des Prestations'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000009'; name = 'Suivi des Cotisations'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000010'; name = 'Personnes Protégées en Santé'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000011'; name = 'Personnes Protégées en Prévoyance'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000012'; name = 'Suivi des Sinistres Prévoyance'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000013'; name = 'Équilibre technique des contrats'; category = 'Maitrise financière' }
+    @{ id = '0b6f1c2e-1a01-4c5e-9a11-000000000014'; name = 'Suivi des Provisions'; category = 'Maitrise financière' }
+)
 
 # --- Connexion et préparation de l'espace de travail -------------------------------------------------------
 
@@ -170,26 +196,28 @@ function Send-Json($Context, [int] $Status, $Body, [string] $Detail) {
     Write-Log $Context.Request.HttpMethod $Context.Request.Url.AbsolutePath $Status $Detail
 }
 
+# Format d'erreur de l'exemple Microsoft : { status, error }. Le code n'apparaît que dans le journal.
 function Send-Error($Context, [int] $Status, [string] $Code, [string] $Message) {
-    $correlationId = [guid]::NewGuid().ToString()
-    Send-Json $Context $Status @{ error = @{ code = $Code; message = $Message; correlationId = $correlationId } } "$Code (correlationId $correlationId)"
+    Send-Json $Context $Status ([ordered]@{ status = $Status; error = $Message }) $Code
 }
 
 function Get-Catalog {
-    $catalog = @(Get-WorkspaceReports | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name } })
+    $catalog = @(Get-WorkspaceReports | ForEach-Object { [ordered]@{ reportId = $_.id; reportName = $_.name } })
     if ($SimulateErrors) {
-        $catalog += @($TestReports.Keys | ForEach-Object { [ordered]@{ id = $_; name = $TestReports[$_] } })
+        $catalog += @($TestReports.Keys | ForEach-Object { [ordered]@{ reportId = $_; reportName = $TestReports[$_] } })
     }
     , $catalog
 }
 
-# Équivalent de ce que fera l'Azure Function : embedUrl du rapport + GenerateToken en lecture seule.
+# Équivalent de getEmbedInfo() de l'exemple Microsoft (embedUrl du rapport + GenerateToken en lecture seule),
+# renvoyé à plat comme le fera l'Azure Function : { reportId, reportName, embedUrl, embedToken, expiration }.
 function New-EmbedResponse($Report) {
     $body = @{ accessLevel = 'View'; lifetimeInMinutes = $TokenLifetimeMinutes } | ConvertTo-Json
     $raw = Invoke-PowerBIRestMethod -Method Post -Url "groups/$($script:Workspace.id)/reports/$($Report.id)/GenerateToken" -Body $body
     # Extraction brute : ConvertFrom-Json (PowerShell 7) convertirait la date en heure locale sans fuseau.
     [ordered]@{
         reportId   = $Report.id
+        reportName = $Report.name
         embedUrl   = $Report.embedUrl
         embedToken = [regex]::Match($raw, '"token"\s*:\s*"([^"]+)"').Groups[1].Value
         expiration = [regex]::Match($raw, '"expiration"\s*:\s*"([^"]+)"').Groups[1].Value
@@ -197,12 +225,9 @@ function New-EmbedResponse($Report) {
 }
 
 function Invoke-Embed($Context) {
-    $reader = New-Object System.IO.StreamReader($Context.Request.InputStream, [System.Text.Encoding]::UTF8)
-    $raw = $reader.ReadToEnd()
-    try { $payload = $raw | ConvertFrom-Json } catch { $payload = $null }
-    $reportId = if ($payload) { $payload.reportId }
-    if (-not ($reportId -is [string]) -or -not $reportId.Trim() -or $reportId.Length -gt 200) {
-        return Send-Error $Context 400 'INVALID_REQUEST' 'reportId manquant ou invalide'
+    $reportId = $Context.Request.QueryString['reportId']
+    if (-not $reportId -or $reportId.Length -gt 200) {
+        return Send-Error $Context 400 'INVALID_REQUEST' 'Paramètre reportId absent ou invalide'
     }
 
     $reports = @(Get-WorkspaceReports)
@@ -222,6 +247,15 @@ function Invoke-Embed($Context) {
         }
     }
 
+    # Rapport fictif du portail : jeton du vrai rapport associé, renvoyé sous le nom fictif.
+    $portalReport = $PortalReports | Where-Object { $_.id -eq $reportId } | Select-Object -First 1
+    if ($portalReport) {
+        $target = Get-PortalTarget $reports ([array]::IndexOf($PortalReports, $portalReport))
+        $result = New-EmbedResponse $target
+        $result.reportName = $portalReport.name
+        return Send-Json $Context 200 $result "jeton généré ($($portalReport.name) -> $($target.name), expire $($result.expiration))"
+    }
+
     # Contrôle côté serveur : le reportId du navigateur n'est accepté que s'il figure dans la liste autorisée.
     $report = $reports | Where-Object { $_.id -eq $reportId } | Select-Object -First 1
     if (-not $report) {
@@ -231,13 +265,35 @@ function Invoke-Embed($Context) {
     Send-Json $Context 200 $result "jeton généré ($($report.name), expire $($result.expiration))"
 }
 
+# Vrai rapport affiché pour le rapport fictif n° $Index : répartition tournante sur les rapports de l'espace de travail.
+function Get-PortalTarget($Reports, [int] $Index) {
+    $real = @($Reports | Sort-Object name)
+    $real[$Index % $real.Count]
+}
+
+# Équivalent de la future route GET /api/reports de l'Azure Function : rapports autorisés pour l'utilisateur.
+function Invoke-Reports($Context) {
+    $order = 0
+    $list = @($PortalReports | ForEach-Object {
+        $order++
+        [ordered]@{ reportId = $_.id; reportName = $_.name; category = $_.category; order = $order }
+    })
+    if ($SimulateErrors) {
+        $list += @($TestReports.Keys | ForEach-Object {
+            $order++
+            [ordered]@{ reportId = $_; reportName = $TestReports[$_]; category = 'Tests (erreurs simulées)'; order = $order }
+        })
+    }
+    Send-Json $Context 200 ([ordered]@{ reports = $list }) "$($list.Count) rapports"
+}
+
 function Invoke-Request($Context) {
     $request = $Context.Request
     $origin = $request.Headers['Origin']
     if ($origin -and $origin -match $AllowedOrigin) {
         $Context.Response.AddHeader('Access-Control-Allow-Origin', $origin)
         $Context.Response.AddHeader('Vary', 'Origin')
-        $Context.Response.AddHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        $Context.Response.AddHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
         $Context.Response.AddHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept')
         $Context.Response.AddHeader('Access-Control-Allow-Private-Network', 'true')
     }
@@ -254,8 +310,8 @@ function Invoke-Request($Context) {
     }
 
     switch ("$($request.HttpMethod) $($request.Url.AbsolutePath.TrimEnd('/'))") {
-        'GET /api/reports' { $catalog = Get-Catalog; Send-Json $Context 200 $catalog "$($catalog.Count) rapport(s)" }
-        'POST /api/embed' { Invoke-Embed $Context }
+        'GET /api/getEmbedToken' { Invoke-Embed $Context }
+        'GET /api/reports' { Invoke-Reports $Context }
         default { Send-Error $Context 404 'ROUTE_NOT_FOUND' 'Route inconnue' }
     }
 }
@@ -269,8 +325,10 @@ $listener.Start()
 Write-Host ''
 Write-Host "Simulateur de l'API d'intégration à l'écoute sur http://localhost:$Port" -ForegroundColor Green
 Write-Host "Espace de travail : $WorkspaceName ; durée des jetons : $TokenLifetimeMinutes min"
-foreach ($item in (Get-Catalog)) { Write-Host "  - $($item.name)  [$($item.id)]" }
-Write-Host 'Workbench : propriétés de la WebPart > Mode simulation activé > choisir un rapport. Arrêt : Ctrl+C.'
+Write-Host 'Vrais rapports de l''espace de travail (affichés sous les noms fictifs du portail) :'
+foreach ($item in (Get-Catalog)) { Write-Host "  $($item.reportId)   $($item.reportName)" -ForegroundColor Cyan }
+Write-Host "Mode portail : $($PortalReports.Count) rapports fictifs sur GET /api/reports (3 thématiques), aucun ID à saisir."
+Write-Host 'Workbench : propriétés de la WebPart > Mode simulation activé. Arrêt : Ctrl+C.'
 Write-Host ''
 
 try {

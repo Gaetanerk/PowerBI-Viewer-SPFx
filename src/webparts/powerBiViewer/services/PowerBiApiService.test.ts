@@ -1,8 +1,16 @@
-// Vérifie la validation du contrat de l'API décrit dans docs/INTEGRATION_API.md (section D).
+// Vérifie la validation du contrat de l'API décrit dans docs/GUIDE_DEPLOIEMENT.md (section 2).
 jest.mock('@microsoft/sp-http', () => ({ AadHttpClient: { configurations: { v1: {} } } }));
 
 import { IHttpClientOptions } from '@microsoft/sp-http';
-import { errorFromHttpStatus, IApiTransport, normalizeApiBaseUrl, parseEmbedConfig, parseReportList, PowerBiApiService } from './PowerBiApiService';
+import {
+  errorFromHttpStatus,
+  IApiTransport,
+  normalizeApiBaseUrl,
+  normalizeApiResource,
+  parseEmbedConfig,
+  parseReportList,
+  PowerBiApiService
+} from './PowerBiApiService';
 import { PowerBiServiceError } from '../models/IPowerBiModels';
 
 const validResponse = {
@@ -10,6 +18,16 @@ const validResponse = {
   embedUrl: 'https://app.powerbi.com/reportEmbed?reportId=f6bfd646-b718-44dc-a378-b73e6b528204&groupId=be8908da-da25-452e-b220-163f52476cdd',
   embedToken: 'H4sIAAAAAAAEAB2Wxa6E',
   expiration: '2026-12-01T15:00:00Z'
+};
+
+const REPORT_GUID = validResponse.reportId;
+
+/** Réponse de getEmbedInfo() dans l'exemple Microsoft « Embed for your customers » (Node.js, App Owns Data). */
+const microsoftSampleResponse = {
+  accessToken: validResponse.embedToken,
+  embedUrl: [{ reportId: REPORT_GUID, reportName: 'AdventureWorks Sales', embedUrl: validResponse.embedUrl }],
+  expiry: validResponse.expiration,
+  status: 200
 };
 
 function kindOf(action: () => unknown): string | undefined {
@@ -21,7 +39,35 @@ function kindOf(action: () => unknown): string | undefined {
   }
 }
 
-describe('parseEmbedConfig', () => {
+describe('parseEmbedConfig — format du tutoriel Microsoft', () => {
+  it('accepte { accessToken, embedUrl: [ { reportId, reportName, embedUrl } ], expiry, status }', () => {
+    const config = parseEmbedConfig(microsoftSampleResponse, REPORT_GUID);
+    expect(config).toEqual({
+      reportId: REPORT_GUID,
+      embedUrl: validResponse.embedUrl,
+      embedToken: microsoftSampleResponse.accessToken,
+      expiration: new Date('2026-12-01T15:00:00Z')
+    });
+  });
+
+  it('choisit dans embedUrl[] le rapport demandé, sinon le premier', () => {
+    const other = { reportId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', reportName: 'Autre', embedUrl: 'https://app.powerbi.com/reportEmbed?reportId=autre' };
+    const response = { ...microsoftSampleResponse, embedUrl: [other, ...microsoftSampleResponse.embedUrl] };
+    expect(parseEmbedConfig(response, REPORT_GUID.toUpperCase()).reportId).toBe(REPORT_GUID);
+    expect(parseEmbedConfig(response, '').reportId).toBe(other.reportId);
+  });
+
+  it.each([
+    ['embedUrl[] vide', { embedUrl: [] }],
+    ['accessToken vide', { accessToken: '' }],
+    ['expiry sans fuseau', { expiry: '2026-12-01T15:00:00' }],
+    ['embedUrl[] hors powerbi.com', { embedUrl: [{ reportId: REPORT_GUID, reportName: 'x', embedUrl: 'https://exemple.com' }] }]
+  ])('rejette : %s', (_label, override) => {
+    expect(kindOf(() => parseEmbedConfig({ ...microsoftSampleResponse, ...override }, REPORT_GUID))).toBe('invalidResponse');
+  });
+});
+
+describe('parseEmbedConfig — format à plat', () => {
   it('accepte une réponse conforme', () => {
     const config = parseEmbedConfig(validResponse);
     expect(config.reportId).toBe(validResponse.reportId);
@@ -42,16 +88,6 @@ describe('parseEmbedConfig', () => {
     ['expiration non ISO', { expiration: '01/12/2026 15:00' }]
   ])('rejette : %s', (_label, override) => {
     expect(kindOf(() => parseEmbedConfig({ ...validResponse, ...override }))).toBe('invalidResponse');
-  });
-});
-
-describe('parseReportList', () => {
-  it('accepte un tableau { id, name }', () => {
-    expect(parseReportList([{ id: 'rapport-001', name: 'Suivi', extra: true }])).toEqual([{ id: 'rapport-001', name: 'Suivi' }]);
-  });
-
-  it('rejette un objet enveloppe', () => {
-    expect(kindOf(() => parseReportList({ value: [] }))).toBe('invalidResponse');
   });
 });
 
@@ -88,6 +124,21 @@ describe('normalizeApiBaseUrl', () => {
   });
 });
 
+describe('normalizeApiResource', () => {
+  it('accepte un ID client (GUID) ou une URI api:// / https://', () => {
+    expect(normalizeApiResource(' aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee ')).toBe('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    expect(normalizeApiResource('api://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')).toBe('api://aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    expect(normalizeApiResource('https://client.onmicrosoft.com/powerbi-api')).toBe('https://client.onmicrosoft.com/powerbi-api');
+  });
+
+  it('refuse une valeur vide ou invalide', () => {
+    expect(normalizeApiResource('')).toBeUndefined();
+    expect(normalizeApiResource('mon-api')).toBeUndefined();
+    expect(normalizeApiResource('http://api.client.fr')).toBeUndefined();
+    expect(normalizeApiResource('api://x?y=1')).toBeUndefined();
+  });
+});
+
 describe('PowerBiApiService', () => {
   function transport(status: number, body: unknown): IApiTransport & { calls: Array<{ url: string; options: IHttpClientOptions }> } {
     const calls: Array<{ url: string; options: IHttpClientOptions }> = [];
@@ -100,21 +151,36 @@ describe('PowerBiApiService', () => {
     };
   }
 
-  it('envoie POST {base}/api/embed avec { reportId } en JSON', async () => {
-    const fake = transport(200, validResponse);
-    const config = await new PowerBiApiService(fake, 'https://func-powerbi.azurewebsites.net').getEmbedConfig('rapport-001');
-    expect(config.embedToken).toBe(validResponse.embedToken);
-    expect(fake.calls[0].url).toBe('https://func-powerbi.azurewebsites.net/api/embed');
-    expect(fake.calls[0].options.method).toBe('POST');
-    expect(fake.calls[0].options.body).toBe('{"reportId":"rapport-001"}');
-    expect(fake.calls[0].options.headers).toMatchObject({ Accept: 'application/json', 'Content-Type': 'application/json' });
+  it('envoie GET {base}/api/getEmbedToken?reportId=… et lit la réponse de l\'Azure Function', async () => {
+    const fake = transport(200, { ...validResponse, reportName: 'AdventureWorks Sales' });
+    const config = await new PowerBiApiService(fake, 'https://func-powerbi.azurewebsites.net').getEmbedConfig(REPORT_GUID);
+    expect(config).toEqual({
+      reportId: REPORT_GUID,
+      embedUrl: validResponse.embedUrl,
+      embedToken: validResponse.embedToken,
+      expiration: new Date(validResponse.expiration)
+    });
+    expect(fake.calls[0].url).toBe(`https://func-powerbi.azurewebsites.net/api/getEmbedToken?reportId=${REPORT_GUID}`);
+    expect(fake.calls[0].options.method).toBe('GET');
+    expect(fake.calls[0].options.body).toBeUndefined();
+    expect(fake.calls[0].options.headers).toMatchObject({ Accept: 'application/json' });
   });
 
-  it('envoie GET {base}/api/reports', async () => {
-    const fake = transport(200, [{ id: 'a', name: 'A' }]);
-    await new PowerBiApiService(fake, 'http://localhost:7071').getReports();
-    expect(fake.calls[0].url).toBe('http://localhost:7071/api/reports');
-    expect(fake.calls[0].options.method).toBe('GET');
+  it('accepte aussi la réponse du tutoriel Microsoft', async () => {
+    const fake = transport(200, microsoftSampleResponse);
+    const config = await new PowerBiApiService(fake, 'https://func-powerbi.azurewebsites.net').getEmbedConfig(REPORT_GUID);
+    expect(config.embedToken).toBe(microsoftSampleResponse.accessToken);
+  });
+
+  it('encode le reportId dans l\'URL', async () => {
+    const fake = transport(200, microsoftSampleResponse);
+    await new PowerBiApiService(fake, 'https://x.fr').getEmbedConfig('a b&c').catch(() => undefined);
+    expect(fake.calls[0].url).toBe('https://x.fr/api/getEmbedToken?reportId=a%20b%26c');
+  });
+
+  it('accepte le corps d\'erreur du tutoriel { status, error }', async () => {
+    const fake = transport(403, { status: 403, error: 'Forbidden' });
+    await expect(new PowerBiApiService(fake, 'http://localhost:7071').getEmbedConfig('r')).rejects.toMatchObject({ kind: 'forbidden', status: 403 });
   });
 
   it('convertit une réponse 403 en erreur forbidden', async () => {
@@ -125,5 +191,57 @@ describe('PowerBiApiService', () => {
   it('convertit un échec réseau en erreur network', async () => {
     const failing: IApiTransport = { fetch: () => Promise.reject(new TypeError('Failed to fetch')) };
     await expect(new PowerBiApiService(failing, 'http://localhost:7071').getEmbedConfig('r')).rejects.toMatchObject({ kind: 'network' });
+  });
+
+  it('envoie GET {base}/api/reports et lit la liste des rapports', async () => {
+    const fake = transport(200, { reports: [{ reportId: REPORT_GUID, reportName: 'Ventes', category: 'Finance', order: 1 }] });
+    const reports = await new PowerBiApiService(fake, 'https://func-powerbi.azurewebsites.net').getReports();
+    expect(fake.calls[0].url).toBe('https://func-powerbi.azurewebsites.net/api/reports');
+    expect(fake.calls[0].options.method).toBe('GET');
+    expect(reports).toEqual([{ reportId: REPORT_GUID, reportName: 'Ventes', category: 'Finance', order: 1 }]);
+  });
+
+  it('convertit une erreur de la route reports comme celles de getEmbedToken', async () => {
+    const fake = transport(401, { status: 401, error: 'Unauthorized' });
+    await expect(new PowerBiApiService(fake, 'http://localhost:7071').getReports()).rejects.toMatchObject({ kind: 'unauthorized' });
+  });
+});
+
+describe('parseReportList', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('accepte { reports: [...] } et un tableau à la racine', () => {
+    const item = { reportId: 'a', reportName: 'A' };
+    expect(parseReportList({ reports: [item] })).toEqual([{ reportId: 'a', reportName: 'A', category: undefined, order: undefined }]);
+    expect(parseReportList([item])).toHaveLength(1);
+  });
+
+  it('refuse une réponse sans liste', () => {
+    expect(kindOf(() => parseReportList({ value: [] }))).toBe('invalidResponse');
+    expect(kindOf(() => parseReportList('texte'))).toBe('invalidResponse');
+  });
+
+  it('ignore les entrées invalides et les identifiants en double', () => {
+    const reports = parseReportList({
+      reports: [
+        { reportId: 'a', reportName: 'A', category: ' Finance ', order: 2 },
+        { reportId: '', reportName: 'Sans ID' },
+        { reportId: 'b' },
+        'texte',
+        { reportId: 'A', reportName: 'Doublon' },
+        { reportId: 'c', reportName: 'C', category: '', order: 'premier' }
+      ]
+    });
+    expect(reports).toEqual([
+      { reportId: 'a', reportName: 'A', category: 'Finance', order: 2 },
+      { reportId: 'c', reportName: 'C', category: undefined, order: undefined }
+    ]);
+    expect(console.warn).toHaveBeenCalledTimes(3);
   });
 });

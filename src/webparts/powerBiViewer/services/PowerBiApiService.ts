@@ -1,6 +1,6 @@
 import { AadHttpClient, IHttpClientOptions } from '@microsoft/sp-http';
-import { IEmbedConfig, IPowerBiService, IReportSummary, PowerBiErrorKind, PowerBiServiceError } from '../models/IPowerBiModels';
-import { API_TIMEOUT_MS, API_ROUTES } from './apiConfig';
+import { IEmbedConfig, IPowerBiService, IReportInfo, PowerBiErrorKind, PowerBiServiceError } from '../models/IPowerBiModels';
+import { API_TIMEOUT_MS, EMBED_ROUTE, REPORTS_ROUTE } from './apiConfig';
 
 const GUID_PATTERN: RegExp = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Date ISO 8601 avec fuseau obligatoire : sans fuseau, le navigateur interpréterait l'heure en heure locale.
@@ -27,6 +27,18 @@ export function normalizeApiBaseUrl(value: string | undefined): string | undefin
   }
 }
 
+/**
+ * Valide la ressource Entra ID saisie dans le panneau : Application (client) ID (GUID) ou Application ID URI
+ * (api://… ou https://…). Retourne undefined si elle est vide ou invalide.
+ */
+export function normalizeApiResource(value: string | undefined): string | undefined {
+  const trimmed = (value || '').trim();
+  if (GUID_PATTERN.test(trimmed) || /^(api|https):\/\/[^\s?#]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -39,12 +51,40 @@ function invalidResponse(detail: string): PowerBiServiceError {
   return new PowerBiServiceError('invalidResponse', `Réponse de l'API invalide : ${detail}`);
 }
 
-/** Valide la réponse de POST /api/embed. Exporté pour que la simulation passe par la même validation. */
-export function parseEmbedConfig(json: unknown): IEmbedConfig {
+/**
+ * Choisit le rapport dans embedUrl[] (format du tutoriel Microsoft « Embed for your customers ») :
+ * celui dont le reportId correspond au rapport demandé, sinon le premier (comme l'exemple Microsoft).
+ */
+function pickReportDetail(details: unknown[], requestedReportId: string): Record<string, unknown> {
+  const records = details.filter(isRecord);
+  const requested = requestedReportId.trim().toLowerCase();
+  const match = records.find(detail => isNonEmptyString(detail.reportId) && detail.reportId.toLowerCase() === requested);
+  const detail = match || records[0];
+  if (!detail) {
+    throw invalidResponse('embedUrl[] ne contient aucun rapport');
+  }
+  return detail;
+}
+
+/**
+ * Valide la réponse de la route d'intégration. Format de l'Azure Function :
+ *   { reportId, reportName, embedUrl, embedToken, expiration }
+ * Le format du tutoriel Microsoft « Embed for your customers » est également accepté :
+ *   { accessToken, embedUrl: [ { reportId, reportName, embedUrl } ], expiry }
+ */
+export function parseEmbedConfig(json: unknown, requestedReportId: string = ''): IEmbedConfig {
   if (!isRecord(json)) {
     throw invalidResponse('objet JSON attendu');
   }
-  const { reportId, embedUrl, embedToken, expiration } = json;
+  let reportId: unknown = json.reportId;
+  let embedUrl: unknown = json.embedUrl;
+  if (Array.isArray(json.embedUrl)) {
+    const detail = pickReportDetail(json.embedUrl, requestedReportId);
+    reportId = detail.reportId;
+    embedUrl = detail.embedUrl;
+  }
+  const embedToken: unknown = json.accessToken !== undefined ? json.accessToken : json.embedToken;
+  const expiration: unknown = json.expiry !== undefined ? json.expiry : json.expiration;
 
   if (!isNonEmptyString(reportId) || !GUID_PATTERN.test(reportId)) {
     throw invalidResponse('reportId doit être le GUID du rapport Power BI');
@@ -63,29 +103,52 @@ export function parseEmbedConfig(json: unknown): IEmbedConfig {
     throw invalidResponse('embedUrl doit être une URL https du domaine powerbi.com');
   }
   if (!isNonEmptyString(embedToken)) {
-    throw invalidResponse('embedToken manquant');
+    throw invalidResponse('accessToken (Embed Token) manquant');
   }
   if (!isNonEmptyString(expiration) || !ISO_DATE_WITH_TZ_PATTERN.test(expiration) || isNaN(Date.parse(expiration))) {
-    throw invalidResponse('expiration doit être une date ISO 8601 avec fuseau (ex. 2026-12-01T15:00:00Z)');
+    throw invalidResponse('expiry doit être une date ISO 8601 avec fuseau (ex. 2026-12-01T15:00:00Z)');
   }
 
   return { reportId, embedUrl, embedToken, expiration: new Date(expiration) };
 }
 
-/** Valide la réponse de GET /api/reports. */
-export function parseReportList(json: unknown): IReportSummary[] {
-  if (!Array.isArray(json)) {
-    throw invalidResponse('tableau de rapports attendu');
+/**
+ * Valide la réponse de la route reports. Format attendu :
+ *   { reports: [ { reportId, reportName, category?, order? } ] }   (un tableau à la racine est aussi accepté)
+ * Une entrée invalide est ignorée (avec un avertissement en console) pour ne pas priver l'utilisateur des autres
+ * rapports ; un identifiant en double n'est conservé qu'une fois.
+ */
+export function parseReportList(json: unknown): IReportInfo[] {
+  const items: unknown = Array.isArray(json) ? json : isRecord(json) ? json.reports : undefined;
+  if (!Array.isArray(items)) {
+    throw invalidResponse('objet { reports: [...] } attendu');
   }
-  return json.map((item: unknown) => {
-    if (!isRecord(item) || !isNonEmptyString(item.id) || !isNonEmptyString(item.name)) {
-      throw invalidResponse('chaque rapport doit avoir un id et un name');
+  const seen = new Set<string>();
+  const reports: IReportInfo[] = [];
+  items.forEach((item: unknown, index: number) => {
+    if (!isRecord(item) || !isNonEmptyString(item.reportId) || !isNonEmptyString(item.reportName)) {
+      console.warn(`[PowerBiViewer] Entrée ${index} de la liste des rapports ignorée : reportId et reportName obligatoires.`);
+      return;
     }
-    return { id: item.id, name: item.name };
+    const reportId = item.reportId.trim();
+    if (seen.has(reportId.toLowerCase())) {
+      return;
+    }
+    seen.add(reportId.toLowerCase());
+    reports.push({
+      reportId,
+      reportName: item.reportName.trim(),
+      category: isNonEmptyString(item.category) ? item.category.trim() : undefined,
+      order: typeof item.order === 'number' && isFinite(item.order) ? item.order : undefined
+    });
   });
+  return reports;
 }
 
-/** Convertit une réponse HTTP en erreur, à partir du statut et du corps JSON { error: { code, message, correlationId } }. */
+/**
+ * Convertit une réponse HTTP en erreur à partir du statut. Le corps du tutoriel Microsoft ({ status, error: "texte" })
+ * n'est pas affiché ; un corps { error: { code, correlationId } } fournit en plus les informations pour le support.
+ */
 export function errorFromHttpStatus(status: number, body: unknown): PowerBiServiceError {
   let kind: PowerBiErrorKind;
   if (status === 400) {
@@ -124,7 +187,7 @@ export interface IApiTransport {
 
 /**
  * Transport de production. L'AadHttpClient fourni par SPFx obtient silencieusement, pour l'utilisateur déjà
- * connecté à SharePoint, un jeton Entra ID délégué dont l'audience est la ressource de l'API (API_RESOURCE),
+ * connecté à SharePoint, un jeton Entra ID délégué dont l'audience est la ressource de l'API (ID client saisi dans la WebPart),
  * et l'ajoute en en-tête Authorization: Bearer. Aucun jeton n'est manipulé ni stocké par ce code.
  */
 export function createAadTransport(client: AadHttpClient): IApiTransport {
@@ -133,31 +196,35 @@ export function createAadTransport(client: AadHttpClient): IApiTransport {
 
 /** Client de l'API d'intégration Power BI (Azure Function). Identique en production et en simulation. */
 export class PowerBiApiService implements IPowerBiService {
-  public constructor(private readonly _transport: IApiTransport, private readonly _baseUrl: string) {}
+  public constructor(
+    private readonly _transport: IApiTransport,
+    private readonly _baseUrl: string
+  ) {}
 
-  public async getReports(): Promise<IReportSummary[]> {
-    const json = await this._request('GET', API_ROUTES.reports);
-    return parseReportList(json);
-  }
-
+  /** GET {URL}/api/getEmbedToken?reportId=… : chargement initial et chaque renouvellement de l'Embed Token. */
   public async getEmbedConfig(reportId: string): Promise<IEmbedConfig> {
-    const json = await this._request('POST', API_ROUTES.embed, { reportId });
-    return parseEmbedConfig(json);
+    const id = reportId.trim();
+    const json = await this._request(`${EMBED_ROUTE}?reportId=${encodeURIComponent(id)}`);
+    return parseEmbedConfig(json, id);
   }
 
-  private async _request(method: 'GET' | 'POST', route: string, body?: unknown): Promise<unknown> {
+  /** GET {URL}/api/reports : liste des rapports autorisés pour l'utilisateur (mode portail). */
+  public async getReports(): Promise<IReportInfo[]> {
+    return parseReportList(await this._request(REPORTS_ROUTE));
+  }
+
+  private async _request(pathAndQuery: string): Promise<unknown> {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), API_TIMEOUT_MS);
     const options: IHttpClientOptions = {
-      method,
-      headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      method: 'GET',
+      headers: { Accept: 'application/json' },
       signal: controller.signal
     };
 
     let response: IApiResponse;
     try {
-      response = await this._transport.fetch(`${this._baseUrl}${route}`, options);
+      response = await this._transport.fetch(`${this._baseUrl}${pathAndQuery}`, options);
     } catch (error) {
       throw this._toTransportError(error);
     } finally {

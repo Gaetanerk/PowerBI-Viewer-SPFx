@@ -3,42 +3,65 @@ import * as ReactDom from 'react-dom';
 import { DisplayMode, Version } from '@microsoft/sp-core-library';
 import {
   type IPropertyPaneConfiguration,
-  type IPropertyPaneDropdownOption,
   type IPropertyPaneField,
-  PropertyPaneDropdown,
+  PropertyPaneLabel,
   PropertyPaneSlider,
   PropertyPaneTextField,
   PropertyPaneToggle
 } from '@microsoft/sp-property-pane';
 import { BaseClientSideWebPart } from '@microsoft/sp-webpart-base';
+import type { IFilePickerResult } from '@pnp/spfx-property-controls/lib/PropertyFieldFilePicker';
+import { FilePickerTabType } from '@pnp/spfx-property-controls/lib/propertyFields/filePicker/filePickerControls/FilePicker.types';
 
 import strings from './loc/strings';
-import PowerBiViewer, { IPowerBiViewerProps } from './components/PowerBiViewer';
-import { IPowerBiService, IReportSummary } from './models/IPowerBiModels';
-import { createAadTransport, normalizeApiBaseUrl, PowerBiApiService } from './services/PowerBiApiService';
-import { API_RESOURCE, SIMULATION_DEFAULT_URL } from './services/apiConfig';
+import PowerBiPortal, { DEFAULT_COLORS, IPortalColors, IPowerBiPortalProps, normalizeCssColor, normalizeImageUrl } from './components/PowerBiPortal';
+import { resizeImageToDataUrl } from './components/logoImage';
+import { IPowerBiService } from './models/IPowerBiModels';
+import { createAadTransport, normalizeApiBaseUrl, normalizeApiResource, PowerBiApiService } from './services/PowerBiApiService';
+import { SIMULATION_DEFAULT_URL } from './services/apiConfig';
 
 /** Propriétés enregistrées dans la page : uniquement de la configuration, jamais de jeton ni de secret. */
 export interface IPowerBiViewerWebPartProps {
   apiBaseUrl: string;
-  reportId: string;
+  /** ID client (GUID) ou Application ID URI de l'application Entra ID qui expose l'API : audience du jeton. */
+  apiResource: string;
+  /** Barre d'en-tête : nom de l'application et logo (facultatifs). */
+  appName?: string;
+  /** Image d'une bibliothèque SharePoint (https://…) ou image chargée depuis le poste, réduite (data URL PNG). */
+  logoUrl?: string;
+  /** Nom du fichier d'origine, affiché sous l'aperçu du logo dans le panneau. */
+  logoName?: string;
+  /** Bandeau d'accueil du portail. */
+  portalTitle?: string;
+  portalDescription?: string;
+  /** Couleurs CSS (#hex, rgb(), rgba(), hsl(), nom) ; vide = couleur par défaut. */
+  bannerBackground?: string;
+  navBackground?: string;
+  navSelected?: string;
+  navHover?: string;
   autoHeight: boolean;
   customHeight: number;
   /** Ignoré dans le package de production (cf. _createService). */
   mockMode?: boolean;
 }
 
-type CatalogState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'loaded'; reports: IReportSummary[] }
-  | { status: 'unavailable' };
+/** Champs de couleur du panneau ; la couleur par défaut (DEFAULT_COLORS) sert d'exemple dans chaque champ. */
+/** Formats d'image proposés par le sélecteur de logo. */
+const LOGO_EXTENSIONS: string[] = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'];
+
+const COLOR_FIELDS: { property: keyof IPortalColors; label: string }[] = [
+  { property: 'bannerBackground', label: strings.propertyPane.bannerBackgroundLabel },
+  { property: 'navBackground', label: strings.propertyPane.navBackgroundLabel },
+  { property: 'navSelected', label: strings.propertyPane.navSelectedLabel },
+  { property: 'navHover', label: strings.propertyPane.navHoverLabel }
+];
 
 export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBiViewerWebPartProps> {
   private _serviceKey: string | undefined;
   private _servicePromise: Promise<IPowerBiService | undefined> = Promise.resolve(undefined);
-  private _catalog: CatalogState = { status: 'idle' };
-  private _catalogKey: string | undefined;
+  private _logoError: string | undefined;
+  /** Sélecteur de fichiers PnP, chargé à l'ouverture du panneau : absent du bundle téléchargé par les lecteurs. */
+  private _filePicker: typeof import('@pnp/spfx-property-controls/lib/PropertyFieldFilePicker') | undefined;
 
   public render(): void {
     const servicePromise = this._getService();
@@ -48,14 +71,24 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
         if (servicePromise !== this._servicePromise) {
           return;
         }
-        const props: IPowerBiViewerProps = {
+        const props: IPowerBiPortalProps = {
           service,
-          reportId: (this.properties.reportId || '').trim(),
+          appName: (this.properties.appName || '').trim(),
+          logoUrl: normalizeImageUrl(this.properties.logoUrl),
+          title: (this.properties.portalTitle || '').trim(),
+          description: (this.properties.portalDescription || '').trim(),
+          colors: {
+            bannerBackground: normalizeCssColor(this.properties.bannerBackground),
+            navBackground: normalizeCssColor(this.properties.navBackground),
+            navSelected: normalizeCssColor(this.properties.navSelected),
+            navHover: normalizeCssColor(this.properties.navHover)
+          },
           fixedHeight: this.properties.autoHeight === false ? this.properties.customHeight : undefined,
           isEditMode: this.displayMode === DisplayMode.Edit,
+          onConfigure: () => this.context.propertyPane.open(),
           simulationUrl: this._getSimulationUrl()
         };
-        ReactDom.render(React.createElement(PowerBiViewer, props), this.domElement);
+        ReactDom.render(React.createElement(PowerBiPortal, props), this.domElement);
       })
       .catch(error => console.error('[PowerBiViewer] Initialisation du service impossible', error));
   }
@@ -68,6 +101,58 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
     return Version.parse('1.0');
   }
 
+  /** Logo actuel au format attendu par le sélecteur (aperçu et bouton de suppression), undefined sans logo. */
+  private _getLogoPickerResult(): IFilePickerResult | undefined {
+    const url = normalizeImageUrl(this.properties.logoUrl);
+    if (!url) {
+      return undefined;
+    }
+    const name = this.properties.logoName || 'logo.png';
+    return {
+      fileName: name,
+      fileNameWithoutExtension: name.replace(/\.[^.]+$/, ''),
+      fileAbsoluteUrl: url,
+      downloadFileContent: () => fetch(url).then(response => response.blob()).then(blob => new File([blob], name))
+    };
+  }
+
+  /** Choix (ou suppression, result = null) d'un logo dans le sélecteur. */
+  private _onLogoSelected(result: IFilePickerResult | null): void {
+    this._logoError = undefined;
+    this._resolveLogo(result)
+      .then(logo => {
+        this.properties.logoUrl = logo ? logo.url : '';
+        this.properties.logoName = logo ? logo.name : '';
+      })
+      .catch(() => {
+        this._logoError = strings.propertyPane.logoError;
+      })
+      .then(() => {
+        this.render();
+        this.context.propertyPane.refresh();
+      })
+      .catch(() => undefined);
+  }
+
+  /**
+   * Image d'une bibliothèque SharePoint ou lien : adresse conservée telle quelle.
+   * Image chargée depuis le poste (pas d'adresse) : réduite et enregistrée dans la WebPart.
+   */
+  private async _resolveLogo(result: IFilePickerResult | null): Promise<{ url: string; name: string } | undefined> {
+    if (!result) {
+      return undefined;
+    }
+    if (result.fileAbsoluteUrl) {
+      const url = normalizeImageUrl(result.fileAbsoluteUrl);
+      if (!url) {
+        throw new Error('Adresse du logo refusée');
+      }
+      return { url, name: result.fileName };
+    }
+    const file = await result.downloadFileContent();
+    return { url: await resizeImageToDataUrl(file), name: result.fileName };
+  }
+
   /** URL du simulateur local lorsque le mode simulation est actif (builds de développement uniquement). */
   private _getSimulationUrl(): string | undefined {
     return DEBUG && this.properties.mockMode
@@ -75,19 +160,31 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
       : undefined;
   }
 
-  /** Un seul service par configuration, pour ne pas relancer le chargement du rapport à chaque rendu. */
+  /** Un seul service par configuration, pour ne pas recharger la liste et le rapport à chaque rendu. */
   private _getService(): Promise<IPowerBiService | undefined> {
     const baseUrl = normalizeApiBaseUrl(this.properties.apiBaseUrl);
+    const resource = normalizeApiResource(this.properties.apiResource);
     const simulationUrl = this._getSimulationUrl();
-    const key = simulationUrl ? `simulation:${simulationUrl}` : baseUrl || '';
+    let key = '';
+    if (simulationUrl) {
+      key = `simulation|${simulationUrl}`;
+    } else if (baseUrl && resource) {
+      key = `${resource}|${baseUrl}`;
+    }
     if (key !== this._serviceKey) {
       this._serviceKey = key;
-      this._servicePromise = this._createService(baseUrl, simulationUrl);
+      this._servicePromise = key
+        ? this._createService(baseUrl, resource, simulationUrl)
+        : Promise.resolve(undefined);
     }
     return this._servicePromise;
   }
 
-  private _createService(baseUrl: string | undefined, simulationUrl: string | undefined): Promise<IPowerBiService | undefined> {
+  private _createService(
+    baseUrl: string | undefined,
+    resource: string | undefined,
+    simulationUrl: string | undefined
+  ): Promise<IPowerBiService | undefined> {
     // DEBUG vaut false dans un build --production : webpack supprime alors cette branche et le transport de
     // simulation n'est pas inclus dans le package. Ne pas transformer cette méthode en "async", sinon la
     // branche devient un état de machine à états et n'est plus éliminée.
@@ -95,84 +192,20 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
       return import(/* webpackChunkName: 'simulation-transport' */ './services/SimulationTransport')
         .then(module => new PowerBiApiService(module.createSimulationTransport(), simulationUrl));
     }
-    if (!baseUrl) {
+    if (!baseUrl || !resource) {
       return Promise.resolve(undefined);
     }
-    // Jeton délégué obtenu silencieusement pour l'utilisateur connecté à SharePoint, audience = API d'intégration.
+    // Jeton délégué obtenu silencieusement pour l'utilisateur connecté à SharePoint, audience = ID client saisi.
     return this.context.aadHttpClientFactory
-      .getClient(API_RESOURCE)
+      .getClient(resource)
       .then(client => new PowerBiApiService(createAadTransport(client), baseUrl));
   }
 
-  protected onPropertyPaneConfigurationStart(): void {
-    this._loadCatalog();
-  }
-
-  protected onPropertyPaneFieldChanged(propertyPath: string): void {
-    if (propertyPath === 'apiBaseUrl' || propertyPath === 'mockMode') {
-      this._loadCatalog();
-    }
-  }
-
-  /** Charge la liste des rapports si l'API l'expose ; sinon le panneau propose une saisie manuelle. */
-  private _loadCatalog(): void {
-    const servicePromise = this._getService();
-    const key = this._serviceKey;
-    if (key === this._catalogKey) {
-      return;
-    }
-    this._catalogKey = key;
-    this._catalog = { status: key ? 'loading' : 'idle' };
-    this.context.propertyPane.refresh();
-    if (!key) {
-      return;
-    }
-
-    servicePromise
-      .then(service => (service ? service.getReports() : []))
-      .then(reports => {
-        if (key === this._catalogKey) {
-          this._catalog = { status: 'loaded', reports };
-          this.context.propertyPane.refresh();
-        }
-      })
-      .catch(() => {
-        if (key === this._catalogKey) {
-          this._catalog = { status: 'unavailable' };
-          this._catalogKey = undefined; // Nouvelle tentative à la prochaine ouverture du panneau.
-          this.context.propertyPane.refresh();
-        }
+  protected loadPropertyPaneResources(): Promise<void> {
+    return import(/* webpackChunkName: 'logo-file-picker' */ '@pnp/spfx-property-controls/lib/PropertyFieldFilePicker')
+      .then(module => {
+        this._filePicker = module;
       });
-  }
-
-  private _getReportField(): IPropertyPaneField<unknown> {
-    const catalog = this._catalog;
-    const reportId = this.properties.reportId;
-
-    if (catalog.status === 'loading') {
-      return PropertyPaneDropdown('reportId', { label: strings.propertyPane.reportLoading, options: [], disabled: true });
-    }
-    if (catalog.status === 'loaded' && catalog.reports.length > 0) {
-      const options: IPropertyPaneDropdownOption[] = catalog.reports.map(report => ({ key: report.id, text: report.name }));
-      if (reportId && !catalog.reports.some(report => report.id === reportId)) {
-        options.unshift({ key: reportId, text: `${reportId} ${strings.propertyPane.reportNotInCatalog}` });
-      }
-      return PropertyPaneDropdown('reportId', { label: strings.propertyPane.reportLabel, options, selectedKey: reportId });
-    }
-
-    let description = strings.propertyPane.reportManualDescription;
-    if (catalog.status === 'unavailable') {
-      description = strings.propertyPane.reportCatalogUnavailable;
-    } else if (catalog.status === 'loaded') {
-      description = strings.propertyPane.reportCatalogEmpty;
-    }
-    return PropertyPaneTextField('reportId', {
-      label: strings.propertyPane.reportLabel,
-      description,
-      // La validation différée évite d'appeler l'API à chaque frappe.
-      onGetErrorMessage: (value: string) => (value && !value.trim() ? strings.propertyPane.reportRequired : ''),
-      deferredValidationTime: 800
-    });
   }
 
   protected getPropertyPaneConfiguration(): IPropertyPaneConfiguration {
@@ -193,9 +226,69 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
         placeholder: isMock ? SIMULATION_DEFAULT_URL : 'https://',
         onGetErrorMessage: (value: string) => (!value || normalizeApiBaseUrl(value) ? '' : strings.propertyPane.apiBaseUrlInvalid),
         deferredValidationTime: 800
-      }),
-      this._getReportField()
+      })
     );
+    if (!isMock) {
+      connectionFields.push(PropertyPaneTextField('apiResource', {
+        label: strings.propertyPane.apiResourceLabel,
+        description: strings.propertyPane.apiResourceDescription,
+        placeholder: '00000000-0000-0000-0000-000000000000',
+        onGetErrorMessage: (value: string) => (!value || normalizeApiResource(value) ? '' : strings.propertyPane.apiResourceInvalid),
+        deferredValidationTime: 800
+      }));
+    }
+
+    const headerFields: IPropertyPaneField<unknown>[] = [
+      PropertyPaneTextField('appName', {
+        label: strings.propertyPane.appNameLabel,
+        placeholder: strings.propertyPane.appNamePlaceholder
+      })
+    ];
+    if (this._filePicker) {
+      headerFields.push(this._filePicker.PropertyFieldFilePicker('logoPicker', {
+        key: 'logoPicker',
+        context: this.context,
+        label: strings.propertyPane.logoLabel,
+        buttonLabel: this.properties.logoUrl ? strings.propertyPane.logoChangeButton : strings.propertyPane.logoChooseButton,
+        accepts: LOGO_EXTENSIONS,
+        filePickerResult: this._getLogoPickerResult() as IFilePickerResult,
+        onSave: result => this._onLogoSelected(result),
+        // Le logo est enregistré par _onLogoSelected (logoUrl, logoName) : le résultat brut du sélecteur, qui
+        // contient une fonction, n'est pas stocké dans les propriétés de la page.
+        properties: {},
+        onPropertyChange: () => undefined,
+        // Onglets utiles : Site (bibliothèques SharePoint), Charger (poste), Lien, Ressources de l'organisation.
+        // OneDrive et Récents sont masqués : une image personnelle ne serait pas visible des autres utilisateurs.
+        hideRecentTab: true,
+        hideOneDriveTab: true,
+        hideStockImages: true,
+        hideWebSearchTab: true,
+        defaultSelectedTab: FilePickerTabType.SiteFilesTab,
+        storeLastActiveTab: false
+      }));
+    }
+    headerFields.push(PropertyPaneLabel('logoHelp', { text: this._logoError || strings.propertyPane.logoDescription }));
+
+    const bannerFields: IPropertyPaneField<unknown>[] = [
+      PropertyPaneTextField('portalTitle', {
+        label: strings.propertyPane.portalTitleLabel,
+        placeholder: strings.propertyPane.portalTitleDefault
+      }),
+      PropertyPaneTextField('portalDescription', {
+        label: strings.propertyPane.portalDescriptionLabel,
+        description: strings.propertyPane.portalDescriptionHelp,
+        multiline: true,
+        rows: 5
+      })
+    ];
+
+    const colorFields: IPropertyPaneField<unknown>[] = COLOR_FIELDS.map(({ property, label }) => PropertyPaneTextField(property, {
+      label,
+      description: `${strings.propertyPane.colorDescription} ${DEFAULT_COLORS[property]}`,
+      placeholder: DEFAULT_COLORS[property],
+      onGetErrorMessage: (value: string) => (!value || normalizeCssColor(value) ? '' : strings.propertyPane.colorInvalid),
+      deferredValidationTime: 500
+    }));
 
     const displayFields: IPropertyPaneField<unknown>[] = [
       PropertyPaneToggle('autoHeight', {
@@ -220,6 +313,9 @@ export default class PowerBiViewerWebPart extends BaseClientSideWebPart<IPowerBi
           header: { description: strings.propertyPane.description },
           groups: [
             { groupName: strings.propertyPane.connectionGroup, groupFields: connectionFields },
+            { groupName: strings.propertyPane.headerGroup, groupFields: headerFields },
+            { groupName: strings.propertyPane.bannerGroup, groupFields: bannerFields },
+            { groupName: strings.propertyPane.colorsGroup, groupFields: colorFields },
             { groupName: strings.propertyPane.displayGroup, groupFields: displayFields }
           ]
         }

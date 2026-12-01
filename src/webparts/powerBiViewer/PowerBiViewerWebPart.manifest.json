@@ -17,11 +17,20 @@
     "groupId": "5c03119e-3074-46fd-976b-c60198311f70", // Advanced
     "group": { "default": "Advanced", "fr-fr": "Avancé" },
     "title": { "default": "Visionneuse Power BI" },
-    "description": { "default": "Affiche un rapport Power BI Embedded fourni par un service d'intégration sécurisé." },
+    "description": { "default": "Portail de rapports Power BI Embedded fournis par un service d'intégration sécurisé." },
     "officeFabricIconFontName": "PowerBILogo",
     "properties": {
       "apiBaseUrl": "",
-      "reportId": "",
+      "apiResource": "",
+      "appName": "",
+      "logoUrl": "",
+      "logoName": "",
+      "portalTitle": "Portail de pilotage",
+      "portalDescription": "",
+      "bannerBackground": "",
+      "navBackground": "",
+      "navSelected": "",
+      "navHover": "",
       "autoHeight": true,
       "customHeight": 800
     }

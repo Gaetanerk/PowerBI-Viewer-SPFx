@@ -112,10 +112,10 @@ describe('PowerBiViewer', () => {
     });
   }
 
-  function renderViewer(service: IPowerBiService | undefined, simulationUrl?: string): void {
+  function renderViewer(service: IPowerBiService | undefined, simulationUrl?: string, reportId: string = 'rapport'): void {
     act(() => {
       ReactDom.render(
-        <PowerBiViewer service={service} reportId={service ? 'rapport' : ''} isEditMode={false} simulationUrl={simulationUrl} />,
+        <PowerBiViewer service={service} reportId={service ? reportId : ''} isEditMode={false} simulationUrl={simulationUrl} />,
         host
       );
     });
@@ -127,7 +127,6 @@ describe('PowerBiViewer', () => {
   function fakeService(...responses: FakeResponse[]): IPowerBiService & { calls: number } {
     const service = {
       calls: 0,
-      getReports: () => Promise.resolve([]),
       getEmbedConfig: (): Promise<IEmbedConfig> => {
         const response = responses[Math.min(service.calls, responses.length - 1)];
         service.calls++;
@@ -140,7 +139,8 @@ describe('PowerBiViewer', () => {
             embedToken: token,
             expiration: new Date(Date.now() + (response === 'expired' ? -MINUTE : 5 * MINUTE + 20000))
           })), 600));
-      }
+      },
+      getReports: () => Promise.resolve([])
     };
     return service;
   }
@@ -149,6 +149,28 @@ describe('PowerBiViewer', () => {
     renderViewer(undefined);
     await advance(0);
     expect(host.textContent).toContain(strings.viewer.notConfiguredRead);
+  });
+
+  it("n'appelle pas l'API tant que le rapport n'est pas renseigné", async () => {
+    const service = fakeService('ok');
+    renderViewer(service, undefined, '');
+    await advance(700);
+    expect(service.calls).toBe(0);
+    expect(host.textContent).toContain(strings.viewer.notConfiguredRead);
+  });
+
+  it('propose en mode édition un bouton qui ouvre les propriétés de la WebPart', async () => {
+    const onConfigure = jest.fn();
+    act(() => {
+      ReactDom.render(<PowerBiViewer service={undefined} reportId="" isEditMode={true} onConfigure={onConfigure} />, host);
+    });
+    await advance(0);
+    expect(host.textContent).toContain(strings.viewer.notConfiguredEdit);
+    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent === strings.viewer.configureButton);
+    act(() => {
+      button?.click();
+    });
+    expect(onConfigure).toHaveBeenCalledTimes(1);
   });
 
   it('intègre le rapport avec un Embed Token en lecture seule', async () => {

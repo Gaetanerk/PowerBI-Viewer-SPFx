@@ -1,23 +1,16 @@
 /**
- * Paramètres de raccordement à l'API d'intégration Power BI — PROVISOIRES.
+ * Valeurs fixes du raccordement à l'API d'intégration Power BI.
  *
- * Ces valeurs sont fournies par l'équipe qui développe l'API (cf. docs/INTEGRATION_API.md, section J).
- * Elles sont publiques (aucun secret) mais figées dans le package : les modifier impose
- * de régénérer le .sppkg, tout comme la déclaration webApiPermissionRequests associée
- * dans config/package-solution.json. Seule l'URL du service est réglable dans la page.
+ * Aucun paramètre propre à un client n'est figé dans le package : l'URL de l'API, l'ID client
+ * (ressource Entra ID) et le rapport sont saisis dans le panneau de propriétés de la WebPart.
+ * Le même .sppkg peut donc être déployé chez n'importe quel client.
  */
 
-/**
- * Ressource Entra ID demandée à AadHttpClient : Application ID URI (ex. api://xxxx)
- * ou Application (client) ID de l'enregistrement d'application exposant l'API d'intégration.
- */
-export const API_RESOURCE: string = 'api://00000000-0000-0000-0000-000000000000';
+/** Route de l'Azure Function qui renvoie l'Embed Token d'un rapport (GET ?reportId=…), relative à l'URL de base. */
+export const EMBED_ROUTE: string = '/api/getEmbedToken';
 
-/** Routes relatives à l'URL de base configurée dans la WebPart. */
-export const API_ROUTES = {
-  reports: '/api/reports',
-  embed: '/api/embed'
-} as const;
+/** Route de l'Azure Function qui renvoie la liste des rapports autorisés pour l'utilisateur (mode portail). */
+export const REPORTS_ROUTE: string = '/api/reports';
 
 /** Délai au-delà duquel un appel à l'API est considéré comme en échec réseau. */
 export const API_TIMEOUT_MS: number = 30000;

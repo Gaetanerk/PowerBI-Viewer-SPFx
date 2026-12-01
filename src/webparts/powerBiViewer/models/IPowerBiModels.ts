@@ -1,16 +1,11 @@
-/** Entrée du catalogue renvoyé par GET /api/reports (contrat provisoire, cf. docs/INTEGRATION_API.md). */
-export interface IReportSummary {
-  /** Identifiant à renvoyer tel quel dans POST /api/embed. */
-  id: string;
-  name: string;
-}
-
-/** Informations d'intégration renvoyées par POST /api/embed, après validation. */
+/** Informations d'intégration renvoyées par la route getEmbedToken, après validation. */
 export interface IEmbedConfig {
   /** GUID du rapport Power BI (utilisé par powerbi-client). */
   reportId: string;
   embedUrl: string;
+  /** Embed Token (embedToken, ou accessToken au format du tutoriel Microsoft). */
   embedToken: string;
+  /** expiration (ou expiry au format du tutoriel Microsoft). */
   expiration: Date;
 }
 
@@ -44,9 +39,20 @@ export class PowerBiServiceError extends Error {
   }
 }
 
+/** Rapport autorisé pour l'utilisateur, renvoyé par la route reports (mode portail). */
+export interface IReportInfo {
+  reportId: string;
+  reportName: string;
+  /** Thématique de regroupement dans le portail ; undefined = rapport non classé. */
+  category?: string;
+  /** Ordre d'affichage dans la thématique ; undefined = ordre de la réponse. */
+  order?: number;
+}
+
 /** Contrat commun au service réel (API d'intégration) et au service de simulation. */
 export interface IPowerBiService {
-  getReports(): Promise<IReportSummary[]>;
   /** Utilisé pour le chargement initial et pour chaque renouvellement de l'Embed Token. */
   getEmbedConfig(reportId: string): Promise<IEmbedConfig>;
+  /** Liste des rapports autorisés pour l'utilisateur connecté (mode portail). */
+  getReports(): Promise<IReportInfo[]>;
 }
