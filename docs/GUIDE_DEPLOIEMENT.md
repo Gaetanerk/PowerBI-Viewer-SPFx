@@ -1,6 +1,6 @@
 # Visionneuse Power BI — Mise en place
 
-Le package `power-bi-viewer.sppkg` est **générique** : rien n'est propre à un client. Il suffit de le déployer et de remplir 2 champs dans la WebPart : le portail affiche les rapports autorisés pour chaque utilisateur.
+Le package `power-bi-viewer.sppkg` ne contient qu'une valeur propre au client : le nom de l'application Entra ID de l'API, déclaré pour la demande d'accès (§ 2.3). Il suffit de le déployer et de remplir 2 champs dans la WebPart : le portail affiche les rapports autorisés pour chaque utilisateur.
 
 ```text
 Page SharePoint ──► GET /api/reports                    ──► Azure Function   (liste des rapports autorisés)
@@ -46,12 +46,9 @@ En mode portail, la liste `/api/reports` ne sert qu'à l'affichage : `getEmbedTo
 
 1. Centre d'administration SharePoint › **Plus de fonctionnalités** › **Applications** › **Ouvrir**.
 2. **Charger** `power-bi-viewer.sppkg`, puis **Activer**.
-3. **Autoriser SharePoint à appeler l'API** — ⚠️ **indispensable**, une seule fois par tenant, par un administrateur SharePoint :
+3. **Autoriser SharePoint à appeler l'API** — ⚠️ **indispensable**, une seule fois par tenant, par un administrateur : Centre d'administration SharePoint › **Avancé** › **Accès aux API** › demande `Interiale-SPN_extranet-minju-api-01` / `user_impersonation` › **Approuver**.
 
-   ```powershell
-   m365 login
-   m365 spo serviceprincipal grant add --resource "<nom de l'application API>" --scope "user_impersonation"
-   ```
+   La demande est déclarée dans [config/package-solution.json](../config/package-solution.json) (`webApiPermissionRequests`) : `resource` = nom affiché de l'application Entra ID de l'API, `scope` = scope délégué qu'elle expose (page « Exposer une API »). Pour un autre client, adapter ces deux valeurs et refaire le package.
 
    Sans cette étape, la WebPart ne peut pas obtenir de jeton : message « Votre identité n'a pas pu être vérifiée ».
 

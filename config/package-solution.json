@@ -3,10 +3,16 @@
   "solution": {
     "name": "power-bi-viewer-client-side-solution",
     "id": "74d0374d-a0b5-4528-83bd-5ff69c9e1aba",
-    "version": "1.0.0.0",
+    "version": "1.0.0.1",
     "includeClientSideAssets": true,
     "skipFeatureDeployment": true,
     "isDomainIsolated": false,
+    "webApiPermissionRequests": [
+      {
+        "resource": "Interiale-SPN_extranet-minju-api-01",
+        "scope": "user_impersonation"
+      }
+    ],
     "developer": {
       "name": "",
       "websiteUrl": "",

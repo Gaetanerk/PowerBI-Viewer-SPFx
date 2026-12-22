@@ -1,9 +1,8 @@
 /**
  * Valeurs fixes du raccordement à l'API d'intégration Power BI.
  *
- * Aucun paramètre propre à un client n'est figé dans le package : l'URL de l'API, l'ID client
- * (ressource Entra ID) et le rapport sont saisis dans le panneau de propriétés de la WebPart.
- * Le même .sppkg peut donc être déployé chez n'importe quel client.
+ * L'URL de l'API et l'ID client (ressource Entra ID) sont saisis dans le panneau de propriétés de la WebPart.
+ * Seule la demande d'accès à l'API (webApiPermissionRequests, config/package-solution.json) est propre au client.
  */
 
 /** Route de l'Azure Function qui renvoie l'Embed Token d'un rapport (GET ?reportId=…), relative à l'URL de base. */
