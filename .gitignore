@@ -12,6 +12,7 @@ lib
 lib-dts
 lib-commonjs
 lib-esm
+lib-*/
 jest-output
 release
 solution
@@ -24,6 +25,7 @@ coverage
 
 # OSX
 .DS_Store
+Thumbs.db
 
 # Visual Studio files
 .ntvs_analysis.dat
@@ -38,3 +40,12 @@ obj
 *.scss.ts
 
 dev/samples/*.pbix
+
+# Instructions locales
+CLAUDE.md
+CLAUDE.MD
+CLAUDE.local.md
+.claude/
+
+# Variables d'environnement
+.env*
