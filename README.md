@@ -2,7 +2,7 @@
 
 WebPart SharePoint Online qui affiche un rapport Power BI Embedded (scénario **« App owns data »**), y compris pour des utilisateurs invités en B2B.
 
-La WebPart est **uniquement une visionneuse** : elle appelle l'API d'intégration (Azure Function) avec `AadHttpClient`, reçoit un Embed Token en lecture seule et affiche le rapport avec le SDK `powerbi-client`. Elle ne contient aucun secret et aucune valeur propre à un client.
+La WebPart est **uniquement une visionneuse** : elle appelle l'API d'intégration (Azure Function) avec `AadHttpClient`, reçoit un Embed Token en lecture seule et affiche le rapport avec le SDK `powerbi-client`. Elle ne contient aucun secret. Seule valeur propre au client : la demande d'accès à l'API (`webApiPermissionRequests` dans [config/package-solution.json](config/package-solution.json)), à approuver dans Centre d'administration SharePoint › Accès aux API.
 
 **Déploiement, contrat de l'API, configuration Entra ID : [docs/GUIDE_DEPLOIEMENT.md](docs/GUIDE_DEPLOIEMENT.md)** (document à transmettre à l'équipe de l'API).
 
@@ -83,3 +83,4 @@ En mode simulation, la WebPart utilise le même `PowerBiApiService` qu'en produc
 - Largeur : 100 % de la section (sections pleine largeur acceptées).
 - Hauteur automatique : page active du rapport à la largeur disponible + barre des onglets, plafonnée à la hauteur visible de l'écran ; recalculée au redimensionnement et au changement de page.
 - Ajustement Power BI `FitToPage` (page entière visible, sans défilement interne) ; `FitToWidth` pour les pages très hautes.
+- Plein écran : bouton à droite de l'en-tête pour afficher le portail seul sur tout l'écran, puis pour le quitter (Échap fonctionne aussi). Masqué si le navigateur ou l'hôte (iframe) bloque le plein écran.

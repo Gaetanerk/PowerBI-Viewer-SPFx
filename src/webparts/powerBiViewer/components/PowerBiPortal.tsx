@@ -226,6 +226,20 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
   const [narrow, setNarrow] = React.useState(false);
   const narrowRef = React.useRef(false);
   const [menuOpen, setMenuOpen] = React.useState(true);
+  const portalRef = React.useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = React.useState(false);
+
+  // Suit l'état réel du plein écran : il peut aussi être quitté par Échap ou par le navigateur.
+  React.useEffect(() => {
+    const onChange = (): void => setFullscreen(!!portalRef.current && document.fullscreenElement === portalRef.current);
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  const toggleFullscreen = (): void => {
+    const request = fullscreen ? document.exitFullscreen() : portalRef.current?.requestFullscreen();
+    request?.catch(error => console.error('Plein écran indisponible', error));
+  };
 
   // Largeur disponible : menu replié automatiquement sur les sections étroites et les petits écrans.
   React.useLayoutEffect(() => {
@@ -465,7 +479,11 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
   return (
     <div ref={rootRef} className={styles.root}>
       {simulationUrl && <MessageBar messageBarType={MessageBarType.warning}>{strings.viewer.simulationNotice} ({simulationUrl})</MessageBar>}
-      <div className={`${styles.portal} ${narrow ? styles.narrow : ''}`} style={colorStyle as React.CSSProperties}>
+      <div
+        ref={portalRef}
+        className={`${styles.portal} ${narrow ? styles.narrow : ''} ${fullscreen ? styles.fullscreen : ''}`}
+        style={colorStyle as React.CSSProperties}
+      >
         <div className={styles.header}>
           {showNav && (
             <button
@@ -481,6 +499,18 @@ const PowerBiPortal: React.FC<IPowerBiPortalProps> = ({
           )}
           {logoUrl && <img className={styles.logo} src={logoUrl} alt="" />}
           {appName && <span className={`${styles.appName} ${styles.ellipsis}`}>{appName}</span>}
+          {/* Masqué si le plein écran est bloqué (ex. iframe sans autorisation dans Teams). */}
+          {document.fullscreenEnabled && (
+            <button
+              type="button"
+              className={`${styles.menuButton} ${styles.fullscreenButton}`}
+              title={fullscreen ? strings.portal.exitFullscreen : strings.portal.enterFullscreen}
+              aria-label={fullscreen ? strings.portal.exitFullscreen : strings.portal.enterFullscreen}
+              onClick={toggleFullscreen}
+            >
+              <Icon iconName={fullscreen ? 'BackToWindow' : 'FullScreen'} />
+            </button>
+          )}
         </div>
         <div className={styles.body}>
           {showNav && menuOpen && <aside className={styles.sidebar}>{renderNav()}</aside>}

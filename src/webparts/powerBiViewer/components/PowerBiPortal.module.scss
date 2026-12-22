@@ -58,6 +58,11 @@ $sidebar-width: 280px;
   }
 }
 
+.fullscreenButton {
+  margin-left: auto;
+  font-size: 16px;
+}
+
 .panelIcon {
   width: 20px;
   height: 20px;
@@ -184,6 +189,21 @@ $sidebar-width: 280px;
   background: #ffffff;
   border-radius: 12px;
   color: $text;
+}
+
+// Plein écran : le portail occupe tout l'écran et le contenu défile seul. Le rapport se dimensionne sur la
+// hauteur de cette zone de défilement (cf. getVisibleHeight dans PowerBiViewer.tsx).
+.fullscreen {
+  border-radius: 0;
+
+  .body {
+    min-height: 0;
+  }
+
+  .sidebar,
+  .content {
+    overflow-y: auto;
+  }
 }
 
 .narrow .content {

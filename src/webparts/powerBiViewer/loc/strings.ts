@@ -51,6 +51,8 @@ const strings = {
     noMatch: 'Aucun rapport ne correspond à ce mot clé.',
     showMenu: 'Afficher le menu',
     hideMenu: 'Masquer le menu',
+    enterFullscreen: 'Plein écran',
+    exitFullscreen: 'Quitter le plein écran',
     notConfiguredEdit: 'Le portail n\'est pas configuré : renseignez l\'API dans les propriétés de la WebPart.',
     notConfiguredRead: 'Le portail n\'est pas encore configuré. Contactez le responsable de la page.'
   },
